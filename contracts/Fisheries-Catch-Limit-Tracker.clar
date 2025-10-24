@@ -373,3 +373,140 @@
         false
     )
 )
+
+(define-constant err-opd-not-future (err u109))
+(define-constant err-opd-invalid-allowance (err u110))
+(define-constant err-opd-not-found (err u111))
+(define-constant err-opd-disabled (err u112))
+(define-constant err-opd-expired (err u113))
+(define-constant err-opd-exceeded (err u114))
+(define-constant err-opd-invalid-quantity (err u115))
+
+(define-map opd-delegations
+    {
+        fisher: principal,
+        operator: principal,
+    }
+    {
+        allowance: uint,
+        used: uint,
+        expires: uint,
+        enabled: bool,
+    }
+)
+
+(define-public (opd-delegate
+        (operator principal)
+        (allowance uint)
+        (expires uint)
+    )
+    (begin
+        (asserts! (> expires stacks-block-height) err-opd-not-future)
+        (asserts! (> allowance u0) err-opd-invalid-allowance)
+        (map-set opd-delegations {
+            fisher: tx-sender,
+            operator: operator,
+        } {
+            allowance: allowance,
+            used: u0,
+            expires: expires,
+            enabled: true,
+        })
+        (ok true)
+    )
+)
+
+(define-public (opd-revoke (operator principal))
+    (let ((delegation-data (unwrap!
+            (map-get? opd-delegations {
+                fisher: tx-sender,
+                operator: operator,
+            })
+            err-opd-not-found
+        )))
+        (map-set opd-delegations {
+            fisher: tx-sender,
+            operator: operator,
+        }
+            (merge delegation-data { enabled: false })
+        )
+        (ok true)
+    )
+)
+
+(define-public (opd-record
+        (fisher principal)
+        (quantity uint)
+    )
+    (let ((delegation-data (unwrap!
+            (map-get? opd-delegations {
+                fisher: fisher,
+                operator: tx-sender,
+            })
+            err-opd-not-found
+        )))
+        (asserts! (> quantity u0) err-opd-invalid-quantity)
+        (asserts! (get enabled delegation-data) err-opd-disabled)
+        (asserts! (> (get expires delegation-data) stacks-block-height)
+            err-opd-expired
+        )
+        (asserts!
+            (>= (- (get allowance delegation-data) (get used delegation-data))
+                quantity
+            )
+            err-opd-exceeded
+        )
+        (map-set opd-delegations {
+            fisher: fisher,
+            operator: tx-sender,
+        }
+            (merge delegation-data { used: (+ (get used delegation-data) quantity) })
+        )
+        (ok true)
+    )
+)
+
+(define-read-only (opd-get-delegation
+        (fisher principal)
+        (operator principal)
+    )
+    (map-get? opd-delegations {
+        fisher: fisher,
+        operator: operator,
+    })
+)
+
+(define-read-only (opd-active
+        (fisher principal)
+        (operator principal)
+    )
+    (match (map-get? opd-delegations {
+        fisher: fisher,
+        operator: operator,
+    })
+        delegation-data (and
+            (get enabled delegation-data)
+            (> (get expires delegation-data) stacks-block-height)
+        )
+        false
+    )
+)
+
+(define-read-only (opd-allowance-left
+        (fisher principal)
+        (operator principal)
+    )
+    (match (map-get? opd-delegations {
+        fisher: fisher,
+        operator: operator,
+    })
+        delegation-data (if (and
+                (get enabled delegation-data)
+                (> (get expires delegation-data) stacks-block-height)
+            )
+            (- (get allowance delegation-data) (get used delegation-data))
+            u0
+        )
+        u0
+    )
+)
