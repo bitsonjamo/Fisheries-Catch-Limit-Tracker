@@ -12,6 +12,11 @@
 (define-data-var fishing-season-open bool true)
 (define-data-var current-season uint u1)
 
+(define-map species-registry
+    { species: (string-ascii 50) }
+    { enabled: bool }
+)
+
 (define-map fishing-licenses
     { fisher: principal }
     {
@@ -117,6 +122,31 @@
     )
 )
 
+(define-public (register-species (species (string-ascii 50)))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (is-none (map-get? species-registry { species: species }))
+            err-already-exists
+        )
+        (map-set species-registry { species: species } { enabled: true })
+        (ok true)
+    )
+)
+
+(define-public (disable-species (species (string-ascii 50)))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (let ((species-data (unwrap! (map-get? species-registry { species: species })
+                err-not-found
+            )))
+            (map-set species-registry { species: species }
+                (merge species-data { enabled: false })
+            )
+            (ok true)
+        )
+    )
+)
+
 (define-public (set-species-quota
         (species (string-ascii 50))
         (total-quota uint)
@@ -126,7 +156,13 @@
     (begin
         (asserts! (is-eq tx-sender contract-owner) err-owner-only)
         (asserts! (> total-quota u0) err-invalid-amount)
-        (let ((current-season-id (var-get current-season)))
+        (let (
+                (current-season-id (var-get current-season))
+                (species-data (unwrap! (map-get? species-registry { species: species })
+                    err-invalid-species
+                ))
+            )
+            (asserts! (get enabled species-data) err-invalid-species)
             (map-set species-quotas {
                 species: species,
                 season: current-season-id,
@@ -193,6 +229,9 @@
                 (fisher tx-sender)
                 (current-season-id (var-get current-season))
                 (record-id (var-get next-record-id))
+                (species-reg-data (unwrap! (map-get? species-registry { species: species })
+                    err-invalid-species
+                ))
                 (license-data (unwrap! (map-get? fishing-licenses { fisher: fisher })
                     err-not-found
                 ))
@@ -212,6 +251,7 @@
                     err-not-found
                 ))
             )
+            (asserts! (get enabled species-reg-data) err-invalid-species)
             (asserts! (> amount u0) err-invalid-amount)
             (asserts! (is-eq (get status license-data) "active")
                 err-license-suspended
@@ -370,6 +410,13 @@
             (is-eq (get status license-data) "active")
             (> (get expires-at license-data) stacks-block-height)
         )
+        false
+    )
+)
+
+(define-read-only (species-supported (species (string-ascii 50)))
+    (match (map-get? species-registry { species: species })
+        species-data (get enabled species-data)
         false
     )
 )
